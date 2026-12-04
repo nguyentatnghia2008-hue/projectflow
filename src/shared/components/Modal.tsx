@@ -24,6 +24,9 @@ export function Modal({
     if (!open) {
       return;
     }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -31,6 +34,7 @@ export function Modal({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [open, onClose]);
@@ -41,7 +45,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
@@ -53,9 +57,9 @@ export function Modal({
       />
 
       <div
-        className={`relative z-10 w-full ${maxWidthClass} rounded-xl border border-slate-200 bg-white shadow-xl`}
+        className={`relative z-10 flex max-h-[90vh] w-full flex-col ${maxWidthClass} rounded-xl border border-slate-200 bg-white shadow-xl`}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-6 py-4">
           <div>
             <h2
               id="modal-title"
@@ -78,10 +82,12 @@ export function Modal({
           </button>
         </header>
 
-        <div className="px-6 py-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          {children}
+        </div>
 
         {footer ? (
-          <footer className="flex items-center justify-end gap-3 border-t border-slate-100 bg-slate-50/60 px-6 py-3.5 rounded-b-xl">
+          <footer className="flex shrink-0 items-center justify-end gap-3 rounded-b-xl border-t border-slate-100 bg-slate-50/60 px-6 py-3.5">
             {footer}
           </footer>
         ) : null}

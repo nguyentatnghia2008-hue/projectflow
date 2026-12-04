@@ -11,6 +11,8 @@ import {
 import {
   isFirebaseConfigured,
   onAuthChange,
+  reloadCurrentUser,
+  sendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,
@@ -39,6 +41,8 @@ export interface AuthContextValue {
     password: string
   ) => Promise<AuthUserSummary>;
   registerWithEmail: (params: SignUpFormParams) => Promise<AuthUserSummary>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshCurrentUser: () => Promise<AuthUserSummary | null>;
   logout: () => Promise<void>;
 }
 
@@ -135,6 +139,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const resendVerificationEmail = useCallback(async (): Promise<void> => {
+    setError(null);
+    try {
+      await sendVerificationEmail();
+    } catch (err) {
+      setError(err);
+      throw err;
+    }
+  }, []);
+
+  const refreshCurrentUser =
+    useCallback(async (): Promise<AuthUserSummary | null> => {
+      setError(null);
+      try {
+        const refreshed = await reloadCurrentUser();
+        setUser(refreshed);
+        setStatus(refreshed ? 'authenticated' : 'unauthenticated');
+        return refreshed;
+      } catch (err) {
+        setError(err);
+        throw err;
+      }
+    }, []);
+
   const logout = useCallback(async (): Promise<void> => {
     setError(null);
     try {
@@ -157,6 +185,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithGoogle,
       loginWithEmail,
       registerWithEmail,
+      resendVerificationEmail,
+      refreshCurrentUser,
       logout,
     }),
     [
@@ -167,6 +197,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithGoogle,
       loginWithEmail,
       registerWithEmail,
+      resendVerificationEmail,
+      refreshCurrentUser,
       logout,
     ]
   );

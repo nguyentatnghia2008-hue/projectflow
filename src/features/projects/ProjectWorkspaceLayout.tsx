@@ -4,15 +4,12 @@ import {
   Calendar,
   FolderKanban,
   LogOut,
-  Settings,
-  Users,
 } from 'lucide-react';
 import {
   subscribeProject,
   subscribeProjectMembers,
   subscribeProjectTasks,
 } from '../../data';
-import { can } from '../../domain/permissions';
 import type {
   PermissionRole,
   Project,
@@ -32,7 +29,9 @@ import {
   type BadgeVariant,
 } from '../../shared/components';
 import { useAuth } from '../auth';
+import { MembersTab } from '../members';
 import { ProjectOverviewTab } from '../overview';
+import { ProjectSettingsTab } from '../settings';
 import { TasksTab } from '../tasks';
 
 export interface ProjectWorkspaceLayoutProps {
@@ -144,15 +143,6 @@ export function ProjectWorkspaceLayout({
   if (!user) {
     return null;
   }
-
-  const actor = { uid: user.uid, role: currentRole };
-  const projectStatus = project?.status ?? 'active';
-
-  const canCreateInvite = can(actor, 'invite:create', { projectStatus });
-  const canUpdateSettings = can(actor, 'project:update-settings', {
-    projectStatus,
-  });
-  const canArchiveProject = can(actor, 'project:archive', { projectStatus });
 
   const handleTabChange = (tab: ProjectWorkspaceTab) => {
     const targetPath =
@@ -336,77 +326,23 @@ export function ProjectWorkspaceLayout({
               ) : null}
 
               {activeTab === 'members' ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2.5">
-                      <Users
-                        className="h-5 w-5 text-indigo-600"
-                        aria-hidden="true"
-                      />
-                      <h2 className="text-base font-semibold text-slate-900">
-                        Thành viên & Liên kết mời ({members.length})
-                      </h2>
-                    </div>
-                    <Badge variant={canCreateInvite ? 'indigo' : 'neutral'}>
-                      {canCreateInvite
-                        ? 'Có quyền tạo liên kết mời'
-                        : 'Quyền xem danh sách thành viên'}
-                    </Badge>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Quản lý chức danh, phân quyền thành viên và tạo/thu hồi liên kết mời Capability URL sẽ được hoàn thiện trong Milestone 2C.
-                  </p>
-
-                  <ul className="mt-5 divide-y divide-slate-100 border-t border-slate-100">
-                    {members.map((m) => (
-                      <li
-                        key={m.uid}
-                        className="flex items-center justify-between gap-4 py-3 text-sm"
-                      >
-                        <div>
-                          <p className="font-medium text-slate-900">
-                            {m.displayName}
-                            {m.uid === user.uid ? ' (Bạn)' : ''}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {m.title || 'Chưa cập nhật chức danh'}
-                          </p>
-                        </div>
-                        <Badge variant={ROLE_BADGE_VARIANTS[m.permissionRole]}>
-                          {ROLE_LABELS[m.permissionRole]}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <MembersTab
+                  projectId={project.id}
+                  projectName={project.name}
+                  projectStatus={project.status}
+                  members={members}
+                  currentUserUid={user.uid}
+                  currentRole={currentRole}
+                />
               ) : null}
 
               {activeTab === 'settings' ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2.5">
-                      <Settings
-                        className="h-5 w-5 text-indigo-600"
-                        aria-hidden="true"
-                      />
-                      <h2 className="text-base font-semibold text-slate-900">
-                        Cài đặt dự án
-                      </h2>
-                    </div>
-                    <Badge variant={canUpdateSettings ? 'indigo' : 'neutral'}>
-                      {canUpdateSettings
-                        ? 'Có quyền chỉnh sửa cài đặt'
-                        : 'Chỉ xem cài đặt'}
-                    </Badge>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Biểu mẫu cập nhật thông tin dự án, thời hạn và thao tác lưu trữ dự án{' '}
-                    {canArchiveProject
-                      ? '(dành cho Chủ dự án)'
-                      : '(yêu cầu quyền Chủ dự án)'}{' '}
-                    sẽ được cung cấp trong Milestone 2C.
-                  </p>
-                </div>
+                <ProjectSettingsTab
+                  key={`settings-${project.id}`}
+                  project={project}
+                  currentUserUid={user.uid}
+                  currentRole={currentRole}
+                />
               ) : null}
             </section>
           </>

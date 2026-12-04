@@ -2,6 +2,8 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -121,6 +123,61 @@ export async function getUserProfile(
   }
 }
 
+export async function sendVerificationEmail(
+  authOverride?: Auth
+): Promise<void> {
+  try {
+    const targetAuth = authOverride ?? getRequiredAuth();
+    const currentUser = targetAuth.currentUser;
+    if (!currentUser) {
+      throw new AppDataError(
+        'UNAUTHENTICATED',
+        'No authenticated user available to send verification email.'
+      );
+    }
+    if (currentUser.emailVerified) {
+      return;
+    }
+    await sendEmailVerification(currentUser);
+  } catch (error) {
+    throw toAppDataError(error, 'Failed to send verification email.');
+  }
+}
+
+export async function reloadCurrentUser(
+  authOverride?: Auth,
+  dbOverride?: Firestore
+): Promise<AuthUserSummary | null> {
+  try {
+    const targetAuth = authOverride ?? getRequiredAuth();
+    const currentUser = targetAuth.currentUser;
+    if (!currentUser) {
+      return null;
+    }
+
+    await reload(currentUser);
+    await currentUser.getIdToken(true);
+
+    const refreshedUser = targetAuth.currentUser ?? currentUser;
+    const summary = mapFirebaseUser(refreshedUser);
+
+    if (summary.emailVerified) {
+      await upsertUserProfile(
+        summary.uid,
+        {
+          displayName: summary.displayName,
+          photoURL: summary.photoURL,
+        },
+        dbOverride
+      );
+    }
+
+    return summary;
+  } catch (error) {
+    throw toAppDataError(error, 'Failed to reload current user state.');
+  }
+}
+
 export async function signInWithGoogle(
   authOverride?: Auth,
   dbOverride?: Firestore
@@ -206,6 +263,12 @@ export async function signUpWithEmail(
       displayName: validatedProfile.displayName,
       photoURL: validatedProfile.photoURL,
     });
+
+    if (!credential.user.emailVerified) {
+      await sendEmailVerification(credential.user).catch(() => {
+        // Fail-safe: do not block account creation if verification email dispatch fails
+      });
+    }
 
     const summary = mapFirebaseUser(credential.user);
 
