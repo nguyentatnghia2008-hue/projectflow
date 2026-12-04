@@ -1,0 +1,5 @@
+/firestore.rules @nguyentatnghia2008-hue
+/firestore.indexes.json @nguyentatnghia2008-hue
+/tests/rules/ @nguyentatnghia2008-hue
+/scripts/ @nguyentatnghia2008-hue
+/docs/AI_GUARDRAILS.md @nguyentatnghia2008-hue

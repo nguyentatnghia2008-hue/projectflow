@@ -1,0 +1,6 @@
+{
+  "name": "ProjectFlow V1.0",
+  "description": "Cloud-first collaborative project manager built with React, Vite, TypeScript, Tailwind CSS, and Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

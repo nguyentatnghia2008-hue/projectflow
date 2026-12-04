@@ -1,0 +1,443 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+
+    // ===== COMMON HELPERS =====
+    function authed() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function pPath(pid) {
+      return /databases/$(db)/documents/projects/$(pid);
+    }
+    function mPath(pid, uid) {
+      return /databases/$(db)/documents/projects/$(pid)/members/$(uid);
+    }
+    function iPath(pid, token) {
+      return /databases/$(db)/documents/projects/$(pid)/invites/$(token);
+    }
+    function rPath(pid, token, uid) {
+      return /databases/$(db)/documents/projects/$(pid)/invites/$(token)/redemptions/$(uid);
+    }
+    function tPath(pid, tid) {
+      return /databases/$(db)/documents/projects/$(pid)/tasks/$(tid);
+    }
+
+    function isMember(pid) {
+      return authed() && exists(mPath(pid, request.auth.uid));
+    }
+    function only(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function exactKeys(keys) {
+      return request.resource.data.keys().hasOnly(keys)
+        && request.resource.data.keys().hasAll(keys);
+    }
+
+    // ===== FIELD VALIDATORS =====
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function validOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+    function validDateStr(val) {
+      // Rules chi kiem dinh dang; Zod chan ngay lich khong hop le (vd: 2026-13-45)
+      return val is string && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    function validOptDateStr(val) {
+      return val == null || validDateStr(val);
+    }
+    function validEstimate(val) {
+      return val == null
+        || (val is int && val >= 1 && val <= 40)
+        || (val is float && val >= 0.5 && val <= 40.0 && float(int(val * 2.0)) == val * 2.0);
+    }
+    function validStatus(val) {
+      return val in ['backlog', 'todo', 'in_progress', 'review', 'done'];
+    }
+    function validPriority(val) {
+      return val in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    // ===== 1. USERS =====
+    match /users/{uid} {
+      function userKeys() {
+        return ['displayName', 'photoURL', 'createdAt'];
+      }
+      allow get: if authed() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if authed() && request.auth.uid == uid
+        && exactKeys(userKeys())
+        && validStr(request.resource.data.displayName, 1, 50)
+        && validOptStr(request.resource.data.photoURL, 500)
+        && request.resource.data.createdAt == request.time;
+      allow update: if authed() && request.auth.uid == uid
+        && exactKeys(userKeys())
+        && only(['displayName', 'photoURL'])
+        && validStr(request.resource.data.displayName, 1, 50)
+        && validOptStr(request.resource.data.photoURL, 500);
+      allow delete: if false;
+    }
+
+    // ===== 2. COLLECTION GROUP (MY PROJECTS) =====
+    match /{path=**}/members/{m} {
+      allow read: if authed() && resource.data.uid == request.auth.uid;
+    }
+
+    // ===== 3. PROJECTS =====
+    match /projects/{pid} {
+      function projectKeys() {
+        return ['name','description','goal','startDate','deadline','status','ownerId','createdAt','updatedAt','rev','schemaVersion'];
+      }
+      function projectUpdateByRole(r) {
+        return (r in ['owner', 'manager'] && resource.data.status == 'active'
+          && only(['name','description','goal','startDate','deadline','updatedAt','rev'])
+          && validStr(request.resource.data.name, 1, 100)
+          && validStr(request.resource.data.description, 0, 1000)
+          && validStr(request.resource.data.goal, 0, 500)
+          && validDateStr(request.resource.data.startDate)
+          && validDateStr(request.resource.data.deadline)
+          && request.resource.data.deadline >= request.resource.data.startDate)
+        || (r == 'owner'
+          && only(['status','updatedAt','rev'])
+          && request.resource.data.status in ['active', 'archived']
+          && request.resource.data.status != resource.data.status);
+      }
+      function projectUpdateOk() {
+        let memP = mPath(pid, request.auth.uid);
+        return authed()
+          && exists(memP)
+          && exactKeys(projectKeys())
+          && request.resource.data.rev == resource.data.rev + 1
+          && request.resource.data.updatedAt == request.time
+          && projectUpdateByRole(get(memP).data.permissionRole);
+      }
+      function projectCreateMemberAfterOk(mAfter) {
+        return mAfter.uid == request.auth.uid
+          && mAfter.permissionRole == 'owner'
+          && mAfter.inviteId == null;
+      }
+
+      allow get: if isMember(pid);
+      allow list: if false;
+
+      allow create: if authed()
+        && exactKeys(projectKeys())
+        && validStr(request.resource.data.name, 1, 100)
+        && validStr(request.resource.data.description, 0, 1000)
+        && validStr(request.resource.data.goal, 0, 500)
+        && validDateStr(request.resource.data.startDate)
+        && validDateStr(request.resource.data.deadline)
+        && request.resource.data.deadline >= request.resource.data.startDate
+        && request.resource.data.status == 'active'
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.rev == 1
+        && request.resource.data.schemaVersion == 1
+        && existsAfter(mPath(pid, request.auth.uid))
+        && projectCreateMemberAfterOk(getAfter(mPath(pid, request.auth.uid)).data);
+
+      allow update: if projectUpdateOk();
+      allow delete: if false;
+
+      // ===== 4. MEMBERS =====
+      match /members/{uid} {
+        function memberKeys() {
+          return ['uid','permissionRole','title','displayName','photoURL','joinedAt','inviteId'];
+        }
+        function validMemberShape(d) {
+          return exactKeys(memberKeys())
+            && d.uid == uid
+            && validStr(d.title, 0, 30)
+            && validStr(d.displayName, 1, 50)
+            && validOptStr(d.photoURL, 500)
+            && d.joinedAt == request.time;
+        }
+        function ownerBootstrap() {
+          let d = request.resource.data;
+          return d.permissionRole == 'owner'
+            && d.inviteId == null
+            && validMemberShape(d)
+            && !exists(pPath(pid))
+            && existsAfter(pPath(pid))
+            && getAfter(pPath(pid)).data.ownerId == uid;
+        }
+        function joinInviteStateOk(inv, invAfter) {
+          return inv.revoked == false
+            && inv.expiresAt > request.time
+            && inv.useCount < inv.maxUses
+            && invAfter.useCount == inv.useCount + 1;
+        }
+        // Worst-case calls (no dedupe): 7 <= 10
+        function joinViaInviteToken(token) {
+          let d = request.resource.data;
+          let invP = iPath(pid, token);
+          let redP = rPath(pid, token, uid);
+          return d.permissionRole == 'member'
+            && token.size() >= 22 && token.size() <= 64
+            && validMemberShape(d)
+            && get(pPath(pid)).data.status == 'active'
+            && exists(invP)
+            && joinInviteStateOk(get(invP).data, getAfter(invP).data)
+            && !exists(redP)
+            && existsAfter(redP)
+            && getAfter(redP).data.uid == uid;
+        }
+        function memberUpdateByRole(callerRole) {
+          return (uid == request.auth.uid
+            && only(['displayName', 'photoURL'])
+            && validStr(request.resource.data.displayName, 1, 50)
+            && validOptStr(request.resource.data.photoURL, 500))
+          || (callerRole == 'owner' && resource.data.permissionRole != 'owner'
+            && only(['permissionRole', 'title'])
+            && request.resource.data.permissionRole in ['member', 'manager']
+            && validStr(request.resource.data.title, 0, 30))
+          || (callerRole == 'owner' && uid == request.auth.uid
+            && only(['title'])
+            && validStr(request.resource.data.title, 0, 30))
+          || (callerRole == 'manager' && resource.data.permissionRole == 'member'
+            && only(['title'])
+            && validStr(request.resource.data.title, 0, 30));
+        }
+        function memberUpdateOk() {
+          let callerP = mPath(pid, request.auth.uid);
+          return authed()
+            && exists(callerP)
+            && get(pPath(pid)).data.status == 'active'
+            && exactKeys(memberKeys())
+            && memberUpdateByRole(get(callerP).data.permissionRole);
+        }
+        function memberDeleteOk() {
+          let callerP = mPath(pid, request.auth.uid);
+          return authed()
+            && resource.data.permissionRole != 'owner'
+            && get(pPath(pid)).data.status == 'active'
+            && (uid == request.auth.uid
+              || (exists(callerP) && get(callerP).data.permissionRole == 'owner'));
+        }
+
+        allow read: if isMember(pid);
+        allow create: if authed() && uid == request.auth.uid
+          && (ownerBootstrap()
+            || (request.resource.data.inviteId is string
+              && joinViaInviteToken(request.resource.data.inviteId)));
+        allow update: if memberUpdateOk();
+        allow delete: if memberDeleteOk();
+      }
+
+      // ===== 5. INVITES & REDEMPTIONS =====
+      match /invites/{token} {
+        function inviteKeys() {
+          return ['projectName','createdBy','createdAt','expiresAt','maxUses','useCount','revoked'];
+        }
+        function joinerMemberAfterOk(mAfter, uid) {
+          return mAfter.uid == uid
+            && mAfter.permissionRole == 'member'
+            && mAfter.inviteId == token;
+        }
+        // Worst-case calls (joiner, no dedupe): 4 <= 10
+        function inviteUpdateOk() {
+          let uid = request.auth.uid;
+          let memP = mPath(pid, uid);
+          let isMem = exists(memP);
+          return authed()
+            && exactKeys(inviteKeys())
+            && get(pPath(pid)).data.status == 'active'
+            && (
+              (isMem
+                && get(memP).data.permissionRole in ['owner', 'manager']
+                && only(['revoked'])
+                && resource.data.revoked == false
+                && request.resource.data.revoked == true)
+              ||
+              (!isMem
+                && resource.data.revoked == false
+                && resource.data.expiresAt > request.time
+                && resource.data.useCount < resource.data.maxUses
+                && only(['useCount'])
+                && request.resource.data.useCount == resource.data.useCount + 1
+                && existsAfter(memP)
+                && joinerMemberAfterOk(getAfter(memP).data, uid))
+            );
+        }
+        function inviteCreateOk() {
+          let memP = mPath(pid, request.auth.uid);
+          return authed()
+            && exists(memP)
+            && get(memP).data.permissionRole in ['owner', 'manager']
+            && get(pPath(pid)).data.status == 'active'
+            && token.size() >= 22 && token.size() <= 64
+            && exactKeys(inviteKeys())
+            && validStr(request.resource.data.projectName, 1, 100)
+            && request.resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.expiresAt is timestamp
+            && request.resource.data.expiresAt > request.time
+            && request.resource.data.expiresAt <= request.time + duration.value(30, 'd')
+            && request.resource.data.maxUses is int
+            && request.resource.data.maxUses >= 1 && request.resource.data.maxUses <= 9
+            && request.resource.data.useCount == 0
+            && request.resource.data.revoked == false;
+        }
+
+        allow get: if authed();
+        allow list: if isMember(pid) && get(mPath(pid, request.auth.uid)).data.permissionRole in ['owner', 'manager'];
+        allow create: if inviteCreateOk();
+        allow update: if inviteUpdateOk();
+        allow delete: if false;
+
+        match /redemptions/{uid} {
+          allow read: if false;
+          // Worst-case calls (no dedupe): 3 <= 10
+          allow create: if authed() && uid == request.auth.uid
+            && exactKeys(['uid', 'redeemedAt'])
+            && request.resource.data.uid == uid
+            && request.resource.data.redeemedAt == request.time
+            && !exists(mPath(pid, uid))
+            && existsAfter(mPath(pid, uid))
+            && getAfter(mPath(pid, uid)).data.inviteId == token;
+          allow update, delete: if false;
+        }
+      }
+
+      // ===== 6. TASKS (SOFT DELETE ARCHIVE) =====
+      match /tasks/{tid} {
+        function taskKeys() {
+          return ['title','description','status','priority','assigneeId','dueDate','estimateHours',
+                  'createdBy','createdAt','updatedAt','completedAt','archivedAt','archivedBy','rev','schemaVersion'];
+        }
+        function validTaskContent(d) {
+          return validStr(d.title, 1, 120)
+            && validStr(d.description, 0, 2000)
+            && validStatus(d.status)
+            && validPriority(d.priority)
+            && validOptDateStr(d.dueDate)
+            && validEstimate(d.estimateHours);
+        }
+        function validAssigneeOnCreate(r, assigneeId) {
+          return assigneeId == null
+            || assigneeId == request.auth.uid
+            || (r in ['owner', 'manager'] && exists(mPath(pid, assigneeId)));
+        }
+        function validAssigneeOnManagerUpdate(oldA, newA) {
+          return newA == null || newA == oldA || exists(mPath(pid, newA));
+        }
+        function validCompletedAtOnUpdate(oldS, newS, oldC, newC) {
+          return (newS == 'done' && oldS != 'done' && newC == request.time)
+            || (newS == 'done' && oldS == 'done' && newC == oldC)
+            || (newS != 'done' && newC == null);
+        }
+        function taskCreateByRole(r) {
+          let d = request.resource.data;
+          return validAssigneeOnCreate(r, d.assigneeId)
+            && ((d.status != 'done' && d.completedAt == null)
+              || (r in ['owner', 'manager'] && d.status == 'done' && d.completedAt == request.time));
+        }
+        function taskCreateOk() {
+          let memP = mPath(pid, request.auth.uid);
+          return authed()
+            && exists(memP)
+            && get(pPath(pid)).data.status == 'active'
+            && exactKeys(taskKeys())
+            && validTaskContent(request.resource.data)
+            && request.resource.data.createdBy == request.auth.uid
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.archivedAt == null
+            && request.resource.data.archivedBy == null
+            && request.resource.data.rev == 1
+            && request.resource.data.schemaVersion == 1
+            && taskCreateByRole(get(memP).data.permissionRole);
+        }
+        function managerTaskUpdate() {
+          return (resource.data.archivedAt == null
+            && only(['archivedAt', 'archivedBy', 'updatedAt', 'rev'])
+            && request.resource.data.archivedAt == request.time
+            && request.resource.data.archivedBy == request.auth.uid)
+          || (resource.data.archivedAt != null
+            && only(['archivedAt', 'archivedBy', 'updatedAt', 'rev'])
+            && request.resource.data.archivedAt == null
+            && request.resource.data.archivedBy == null)
+          || (resource.data.archivedAt == null
+            && only(['title','description','status','priority','assigneeId','dueDate','estimateHours','completedAt','updatedAt','rev'])
+            && validTaskContent(request.resource.data)
+            && validAssigneeOnManagerUpdate(resource.data.assigneeId, request.resource.data.assigneeId)
+            && validCompletedAtOnUpdate(resource.data.status, request.resource.data.status, resource.data.completedAt, request.resource.data.completedAt));
+        }
+        function memberTaskUpdate() {
+          return resource.data.archivedAt == null
+            && resource.data.status != 'done'
+            && (
+              (resource.data.assigneeId == null
+                && only(['assigneeId', 'updatedAt', 'rev'])
+                && request.resource.data.assigneeId == request.auth.uid)
+              ||
+              (request.resource.data.status != 'done'
+                && (resource.data.createdBy == request.auth.uid || resource.data.assigneeId == request.auth.uid)
+                && only(['title','description','status','priority','assigneeId','dueDate','estimateHours','updatedAt','rev'])
+                && validTaskContent(request.resource.data)
+                && (request.resource.data.assigneeId == resource.data.assigneeId
+                  || (resource.data.assigneeId == request.auth.uid && request.resource.data.assigneeId == null)
+                  || (resource.data.assigneeId == null && request.resource.data.assigneeId == request.auth.uid)))
+            );
+        }
+        // Worst-case calls (Member 4b = 3, Manager reassign = 4) <= 10
+        function taskUpdateOk() {
+          let memP = mPath(pid, request.auth.uid);
+          return authed()
+            && exists(memP)
+            && get(pPath(pid)).data.status == 'active'
+            && exactKeys(taskKeys())
+            && request.resource.data.rev == resource.data.rev + 1
+            && request.resource.data.updatedAt == request.time
+            && taskUpdateByRole(get(memP).data.permissionRole);
+        }
+        function taskUpdateByRole(r) {
+          return (r in ['owner', 'manager'] && managerTaskUpdate())
+            || (r == 'member' && memberTaskUpdate());
+        }
+
+        allow read: if isMember(pid);
+        allow create: if taskCreateOk();
+        allow update: if taskUpdateOk();
+        allow delete: if false;
+
+        // ===== 7. COMMENTS =====
+        match /comments/{cid} {
+          function commentKeys() {
+            return ['authorId', 'body', 'createdAt', 'editedAt'];
+          }
+          function commentDeleteOk() {
+            let memP = mPath(pid, request.auth.uid);
+            return authed()
+              && exists(memP)
+              && get(pPath(pid)).data.status == 'active'
+              && get(tPath(pid, tid)).data.archivedAt == null
+              && (resource.data.authorId == request.auth.uid
+                || get(memP).data.permissionRole in ['owner', 'manager']);
+          }
+
+          allow read: if isMember(pid);
+          allow create: if isMember(pid)
+            && get(pPath(pid)).data.status == 'active'
+            && get(tPath(pid, tid)).data.archivedAt == null
+            && exactKeys(commentKeys())
+            && request.resource.data.authorId == request.auth.uid
+            && validStr(request.resource.data.body, 1, 2000)
+            && request.resource.data.createdAt == request.time
+            && request.resource.data.editedAt == null;
+          allow update: if isMember(pid)
+            && get(pPath(pid)).data.status == 'active'
+            && get(tPath(pid, tid)).data.archivedAt == null
+            && exactKeys(commentKeys())
+            && resource.data.authorId == request.auth.uid
+            && only(['body', 'editedAt'])
+            && validStr(request.resource.data.body, 1, 2000)
+            && request.resource.data.editedAt == request.time;
+          allow delete: if commentDeleteOk();
+        }
+      }
+    }
+  }
+}
