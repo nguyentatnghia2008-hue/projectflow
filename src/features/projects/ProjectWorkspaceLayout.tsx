@@ -2,9 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
-  CheckSquare,
   FolderKanban,
-  LayoutDashboard,
   LogOut,
   Settings,
   Users,
@@ -12,12 +10,14 @@ import {
 import {
   subscribeProject,
   subscribeProjectMembers,
+  subscribeProjectTasks,
 } from '../../data';
 import { can } from '../../domain/permissions';
 import type {
   PermissionRole,
   Project,
   ProjectMember,
+  Task,
 } from '../../domain/types';
 import {
   useRouter,
@@ -32,6 +32,8 @@ import {
   type BadgeVariant,
 } from '../../shared/components';
 import { useAuth } from '../auth';
+import { ProjectOverviewTab } from '../overview';
+import { TasksTab } from '../tasks';
 
 export interface ProjectWorkspaceLayoutProps {
   projectId: string;
@@ -69,10 +71,15 @@ export function ProjectWorkspaceLayout({
 
   const [project, setProject] = useState<Project | null>(null);
   const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const [loadedTasksProjectId, setLoadedTasksProjectId] = useState<
+    string | null
+  >(null);
   const [error, setError] = useState<unknown>(null);
 
   const loading = loadedProjectId !== projectId;
+  const tasksLoading = loadedTasksProjectId !== projectId;
 
   useEffect(() => {
     const unsubProject = subscribeProject(
@@ -98,9 +105,22 @@ export function ProjectWorkspaceLayout({
       }
     );
 
+    const unsubTasks = subscribeProjectTasks(
+      projectId,
+      (loadedTasks) => {
+        setTasks(loadedTasks);
+        setLoadedTasksProjectId(projectId);
+      },
+      () => {
+        setLoadedTasksProjectId(projectId);
+      },
+      { includeArchived: true }
+    );
+
     return () => {
       unsubProject();
       unsubMembers();
+      unsubTasks();
     };
   }, [projectId]);
 
@@ -128,7 +148,6 @@ export function ProjectWorkspaceLayout({
   const actor = { uid: user.uid, role: currentRole };
   const projectStatus = project?.status ?? 'active';
 
-  const canCreateTask = can(actor, 'task:create', { projectStatus });
   const canCreateInvite = can(actor, 'invite:create', { projectStatus });
   const canUpdateSettings = can(actor, 'project:update-settings', {
     projectStatus,
@@ -294,64 +313,26 @@ export function ProjectWorkspaceLayout({
 
             <section className="mt-6">
               {activeTab === 'overview' ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex items-center gap-2.5">
-                    <LayoutDashboard
-                      className="h-5 w-5 text-indigo-600"
-                      aria-hidden="true"
-                    />
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Tổng quan dự án
-                    </h2>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Bảng chỉ số KPI, thống kê tiến độ công việc theo trạng thái, mức độ ưu tiên và cảnh báo quá hạn sẽ hiển thị tại đây trong Milestone 2B & 2C.
-                  </p>
-                  <dl className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3 border-t border-slate-100 pt-5 text-sm">
-                    <div>
-                      <dt className="text-xs text-slate-500">Ngày bắt đầu</dt>
-                      <dd className="mt-1 font-semibold text-slate-900 tabular-nums">
-                        {project.startDate}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Hạn hoàn thành</dt>
-                      <dd className="mt-1 font-semibold text-slate-900 tabular-nums">
-                        {project.deadline}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Quyền hạn hiện tại</dt>
-                      <dd className="mt-1 font-semibold text-slate-900">
-                        {ROLE_LABELS[currentRole]}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
+                <ProjectOverviewTab
+                  project={project}
+                  tasks={tasks}
+                  members={members}
+                  currentRole={currentRole}
+                  tasksLoading={tasksLoading}
+                  onNavigateToTasks={() => handleTabChange('tasks')}
+                />
               ) : null}
 
               {activeTab === 'tasks' ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-6">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-2.5">
-                      <CheckSquare
-                        className="h-5 w-5 text-indigo-600"
-                        aria-hidden="true"
-                      />
-                      <h2 className="text-base font-semibold text-slate-900">
-                        Quản lý công việc
-                      </h2>
-                    </div>
-                    <Badge variant={canCreateTask ? 'emerald' : 'neutral'}>
-                      {canCreateTask
-                        ? 'Có quyền tạo công việc'
-                        : 'Chỉ xem (Dự án đã lưu trữ)'}
-                    </Badge>
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                    Bảng Kanban, bộ lọc công việc, tạo/cập nhật công việc với kiểm soát phiên bản (Optimistic Concurrency) và bình luận sẽ được tích hợp tại phân khu này trong Milestone 2B.
-                  </p>
-                </div>
+                <TasksTab
+                  projectId={project.id}
+                  projectStatus={project.status}
+                  tasks={tasks}
+                  members={members}
+                  currentUserUid={user.uid}
+                  currentRole={currentRole}
+                  tasksLoading={tasksLoading}
+                />
               ) : null}
 
               {activeTab === 'members' ? (
