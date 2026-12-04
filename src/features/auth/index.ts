@@ -6,3 +6,4 @@ export {
   type SignUpFormParams,
 } from './AuthContext';
 export { AuthPage, type AuthPageProps } from './AuthPage';
+export { VerifyEmailPage } from './VerifyEmailPage';

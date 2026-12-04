@@ -34,6 +34,8 @@ export {
   getUserProfile,
   mapFirebaseUser,
   onAuthChange,
+  reloadCurrentUser,
+  sendVerificationEmail,
   signInWithEmail,
   signInWithGoogle,
   signOutUser,

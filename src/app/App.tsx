@@ -1,6 +1,11 @@
 import { useEffect, type ReactNode } from 'react';
 import { Compass } from 'lucide-react';
-import { AuthPage, AuthProvider, useAuth } from '../features/auth';
+import {
+  AuthPage,
+  AuthProvider,
+  useAuth,
+  VerifyEmailPage,
+} from '../features/auth';
 import {
   JoinInvitePage,
   ProjectListPage,
@@ -10,7 +15,7 @@ import { Button, EmptyState, Spinner } from '../shared/components';
 import { RouterProvider, useRouter } from './router';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { status } = useAuth();
+  const { user, status } = useAuth();
   const { pathname, search, navigate } = useRouter();
 
   useEffect(() => {
@@ -33,6 +38,10 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
         </div>
       </main>
     );
+  }
+
+  if (user && !user.emailVerified) {
+    return <VerifyEmailPage />;
   }
 
   return <>{children}</>;
@@ -65,6 +74,7 @@ function NotFoundView({ pathname }: { pathname: string }) {
 
 function AppRoutes() {
   const { route } = useRouter();
+  const { user, status } = useAuth();
 
   switch (route.name) {
     case 'login':
@@ -88,6 +98,9 @@ function AppRoutes() {
       );
 
     case 'join':
+      if (status === 'authenticated' && user && !user.emailVerified) {
+        return <VerifyEmailPage />;
+      }
       return (
         <JoinInvitePage
           projectId={route.projectId}
